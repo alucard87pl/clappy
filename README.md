@@ -11,14 +11,14 @@ Early development. Built in milestones:
 
 1. **Spec core** ✅ — project scaffold + version-agnostic `ApiModel`, spec loader with
    validation and lazy `$ref` resolution, OpenAPI 3.x normalizer.
-2. **Requests + auth + CLI** — httpx client, request builder/validator/exporter,
-   apiKey/Bearer/Basic auth, and the `load`/`ls`/`show`/`call`/`auth`/`export` CLI.
+2. **Requests + auth + CLI** ✅ — httpx client, request builder/exporter, apiKey/Bearer/Basic
+   auth, and the `load`/`ls`/`show`/`call`/`export`/`auth` CLI. _(TUI "Send" still to come.)_
 3. **TUI** — Textual app: endpoint tree, operation form, auth modal, response viewer.
 4. **Polish** — command palette, history browser, export, and the Swagger 2.0 seam.
 
 A **read-only TUI explorer** already ships ahead of milestone 3: run `clappy` to load a
-spec and browse operations (parameters, request body schema, responses, security). Sending
-live requests arrives with the milestone-2 HTTP client.
+spec and browse operations (parameters, request body schema, responses, security). The CLI
+can already send live authenticated requests; wiring a "Send" button into the TUI is next.
 
 ## Architecture
 
@@ -50,10 +50,18 @@ clappy https://…/openapi.json  # launch preloaded from a URL
 Inside the explorer: press `Enter` in the load field to load, `/` to filter endpoints
 (matches path, name, tag, and summary), arrow keys / `Enter` to browse, `q` to quit.
 
-Target CLI (milestone 2):
+Available now — the CLI. `load` caches a spec and makes it active; later commands act on it:
 
 ```sh
-clappy load https://petstore3.swagger.io/api/v3/openapi.json
-clappy ls --tag pet
-clappy call findPetsByStatus --param status=available
+clappy load https://api.apis.guru/v2/specs/apis.guru/2.2.0/openapi.json --name apisguru
+clappy ls --tag store --grep order        # list operations (filter by tag/substring)
+clappy show getMetrics                     # params, body schema, responses, security
+clappy call getMetrics                     # send it; pretty-print the response
+clappy call getPetById --param petId=10 --server https://petstore3.swagger.io/api/v3
+clappy export addPet --body '{"name":"Rex"}' --as curl   # curl/httpx snippet, no send
+clappy auth set api_key                    # store a credential in the OS keychain
 ```
+
+`call` auto-attaches stored credentials that satisfy the operation's security (use
+`--no-auth` to skip, `--profile` to switch credential sets). Secrets live in your system
+keychain, never in the config file.

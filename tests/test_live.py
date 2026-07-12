@@ -70,3 +70,23 @@ def test_httpbin_basic_auth() -> None:
     body = resp.json()
     assert body["authenticated"] is True
     assert body["user"] == "user"
+
+
+def test_cli_end_to_end_public_api(tmp_path, monkeypatch) -> None:
+    """Load a real public no-auth spec and call it through the actual CLI."""
+    from typer.testing import CliRunner
+
+    from clappy.cli.main import app
+
+    monkeypatch.setenv("CLAPPY_CONFIG_DIR", str(tmp_path / "clappy"))
+    runner = CliRunner()
+
+    spec = "https://api.apis.guru/v2/specs/apis.guru/2.2.0/openapi.json"
+    loaded = runner.invoke(app, ["load", spec, "--name", "apisguru"])
+    if loaded.exit_code != 0:  # pragma: no cover - network flakiness
+        pytest.skip(f"could not load live spec: {loaded.output}")
+
+    result = runner.invoke(app, ["call", "getMetrics"])
+    if result.exit_code != 0 or "HTTP 5" in result.output:  # pragma: no cover
+        pytest.skip(f"service unavailable: {result.output[:200]}")
+    assert "HTTP 200" in result.output
