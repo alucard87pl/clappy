@@ -9,11 +9,16 @@ from __future__ import annotations
 import httpx
 import pytest
 
+from clappy.core.auth import BasicCredential, BearerCredential, apply
+from clappy.core.http import HttpError, PreparedRequest, send
 from clappy.core.spec import load_spec
+from clappy.core.spec.model import SecurityScheme, SecuritySchemeType
 
 pytestmark = pytest.mark.live
 
 PETSTORE_URL = "https://petstore3.swagger.io/api/v3/openapi.json"
+# httpbingo.org is a maintained, httpbin-compatible request/echo service.
+HTTPBIN = "https://httpbingo.org"
 
 
 def test_load_petstore_from_url() -> None:
@@ -26,3 +31,42 @@ def test_load_petstore_from_url() -> None:
     assert api.operation("findPetsByStatus") is not None
     # The canonical Petstore declares both an apiKey and an oauth2 scheme.
     assert {"api_key", "petstore_auth"} <= set(api.security_schemes)
+
+
+def _send_or_skip(request: PreparedRequest):
+    try:
+        resp = send(request, timeout=20)
+    except HttpError as exc:  # pragma: no cover - network flakiness
+        pytest.skip(f"network unavailable: {exc}")
+    if resp.status_code >= 500:  # pragma: no cover - third-party outage
+        pytest.skip(f"service unavailable: HTTP {resp.status_code}")
+    return resp
+
+
+def test_httpbin_get_roundtrip() -> None:
+    resp = _send_or_skip(PreparedRequest("GET", f"{HTTPBIN}/get", params=[("x", "1")]))
+    assert resp.status_code == 200
+    # Echo services return the arg either as a scalar or a list depending on impl.
+    assert resp.json()["args"]["x"] in ("1", ["1"])
+
+
+def test_httpbin_bearer_auth() -> None:
+    request = PreparedRequest("GET", f"{HTTPBIN}/bearer")
+    apply(request, SecurityScheme("a", SecuritySchemeType.HTTP, scheme="bearer"),
+          BearerCredential("tok123"))
+    resp = _send_or_skip(request)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["authenticated"] is True
+    assert body["token"] == "tok123"
+
+
+def test_httpbin_basic_auth() -> None:
+    request = PreparedRequest("GET", f"{HTTPBIN}/basic-auth/user/passwd")
+    apply(request, SecurityScheme("a", SecuritySchemeType.HTTP, scheme="basic"),
+          BasicCredential("user", "passwd"))
+    resp = _send_or_skip(request)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["authenticated"] is True
+    assert body["user"] == "user"
