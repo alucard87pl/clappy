@@ -13,12 +13,13 @@ Early development. Built in milestones:
    validation and lazy `$ref` resolution, OpenAPI 3.x normalizer.
 2. **Requests + auth + CLI** ✅ — httpx client, request builder/exporter, apiKey/Bearer/Basic
    auth, and the `load`/`ls`/`show`/`call`/`export`/`auth` CLI. _(TUI "Send" still to come.)_
-3. **TUI** — Textual app: endpoint tree, operation form, auth modal, response viewer.
+3. **TUI** 🚧 — Textual app: endpoint tree, operation form, response viewer (browse **and
+   send** work today; a dedicated auth modal / history browser are still to come).
 4. **Polish** — command palette, history browser, export, and the Swagger 2.0 seam.
 
-A **read-only TUI explorer** already ships ahead of milestone 3: run `clappy` to load a
-spec and browse operations (parameters, request body schema, responses, security). The CLI
-can already send live authenticated requests; wiring a "Send" button into the TUI is next.
+Run `clappy` to load a spec, browse operations, then open the **Request** tab to fill in
+parameters / body / auth and **send** (`Ctrl+S`) — the response shows in the **Response**
+tab. The same flow is available from the CLI (`clappy call`).
 
 ## Architecture
 
@@ -47,8 +48,10 @@ clappy ./api.yaml              # launch preloaded from a file
 clappy https://…/openapi.json  # launch preloaded from a URL
 ```
 
-Inside the explorer: press `Enter` in the load field to load, `/` to filter endpoints
-(matches path, name, tag, and summary), arrow keys / `Enter` to browse, `q` to quit.
+Inside the explorer: `Enter` in the load field to load, `/` to filter endpoints (matches
+path, name, tag, summary), arrow keys / `Enter` to browse. Select an operation, open the
+**Request** tab to fill server / parameters / body / auth, and press `Ctrl+S` (or the Send
+button) — the **Response** tab shows the status, headers, and body. `q` to quit.
 
 Available now — the CLI. `load` caches a spec and makes it active; later commands act on it:
 

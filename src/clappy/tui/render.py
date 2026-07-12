@@ -17,6 +17,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
+from clappy.core.http import HttpResponse
 from clappy.core.spec.model import Operation
 from clappy.core.spec.refs import SchemaResolver
 
@@ -152,3 +153,82 @@ def _schema_preview(schema: dict[str, Any], resolver: SchemaResolver | None) -> 
     if len(text) > _MAX_SCHEMA_CHARS:
         text = text[:_MAX_SCHEMA_CHARS] + "\n… (truncated)"
     return Syntax(text, "json", theme="ansi_dark", background_color="default")
+
+
+# -- response + request-body helpers (used by the TUI Send flow) -----------
+
+_MAX_BODY_CHARS = 40000
+
+
+def render_response(response: HttpResponse) -> RenderableType:
+    """Render an :class:`HttpResponse` as a status line, header table, and body."""
+    color = "green" if response.ok else "red"
+    status = Text(f"HTTP {response.status_code} {response.reason_phrase}", style=f"bold {color}")
+    status.append(f"   {response.elapsed_seconds * 1000:.0f} ms", style="dim")
+    parts: list[RenderableType] = [status, Rule("Headers", style="dim")]
+
+    header_table = Table(expand=True, show_edge=False, pad_edge=False, show_header=False)
+    header_table.add_column("Name", style="cyan", no_wrap=True)
+    header_table.add_column("Value", overflow="fold")
+    for name, value in response.headers:
+        header_table.add_row(name, value)
+    parts.append(header_table)
+
+    parts.append(Rule("Body", style="dim"))
+    parts.append(_response_body(response))
+    return Group(*parts)
+
+
+def _response_body(response: HttpResponse) -> RenderableType:
+    text = response.text
+    if not text:
+        return Text("(empty)", style="dim")
+    truncated = len(text) > _MAX_BODY_CHARS
+    content_type = response.content_type or ""
+    if "json" in content_type:
+        try:
+            pretty = json.dumps(json.loads(text), indent=2, ensure_ascii=False)
+        except ValueError:
+            pretty = text
+        if len(pretty) > _MAX_BODY_CHARS:
+            pretty = pretty[:_MAX_BODY_CHARS] + "\n… (truncated)"
+        return Syntax(pretty, "json", theme="ansi_dark", background_color="default")
+    body = text[:_MAX_BODY_CHARS] + ("\n… (truncated)" if truncated else "")
+    return Text(body)
+
+
+def body_skeleton(schema: dict[str, Any] | None, resolver: SchemaResolver | None) -> str:
+    """A minimal JSON example generated from a request-body schema (empty string if none)."""
+    if not schema:
+        return ""
+    expanded = resolver.expand(schema, max_depth=8) if resolver is not None else schema
+    return json.dumps(_example(expanded, 0), indent=2, ensure_ascii=False)
+
+
+def _example(schema: Any, depth: int) -> Any:
+    if not isinstance(schema, dict):
+        return None
+    for key in ("example", "default"):
+        if key in schema:
+            return schema[key]
+    if schema.get("enum"):
+        return schema["enum"][0]
+
+    kind = schema.get("type")
+    if isinstance(kind, list):
+        kind = kind[0] if kind else None
+    if kind == "object" or "properties" in schema:
+        if depth > 6:
+            return {}
+        properties: dict[str, Any] = schema.get("properties", {})
+        required = set(schema.get("required", ()))
+        chosen = {k: v for k, v in properties.items() if not required or k in required}
+        return {name: _example(sub, depth + 1) for name, sub in chosen.items()}
+    if kind == "array":
+        item = _example(schema.get("items", {}), depth + 1)
+        return [item] if item is not None else []
+    if kind in ("integer", "number"):
+        return 0
+    if kind == "boolean":
+        return False
+    return ""

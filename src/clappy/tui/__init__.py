@@ -1,5 +1,6 @@
 """Textual TUI over ``clappy.core``.
 
-Ships early as a read-only explorer (load + browse); live request sending lands with the
-milestone-2 HTTP client, and the full operation form/auth modal with milestone 3.
+A full client: load + browse a spec, then fill a request form (params, JSON body, inline
+auth) and send it, viewing the response inline. All request logic is reused from
+``clappy.core`` — the TUI only presents it.
 """
