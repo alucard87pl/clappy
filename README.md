@@ -42,9 +42,13 @@ uv run ruff check .           # lint
 Available now — the TUI explorer:
 
 ```sh
-clappy            # launch the explorer (the load field is prefilled with the Petstore);
-                  # press Enter to load, then browse endpoints on the left
+clappy                         # launch empty (load field prefilled with the Petstore)
+clappy ./api.yaml              # launch preloaded from a file
+clappy https://…/openapi.json  # launch preloaded from a URL
 ```
+
+Inside the explorer: press `Enter` in the load field to load, `/` to filter endpoints
+(matches path, name, tag, and summary), arrow keys / `Enter` to browse, `q` to quit.
 
 Target CLI (milestone 2):
 

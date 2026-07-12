@@ -29,5 +29,18 @@ def version() -> None:
     typer.echo(f"clappy {__version__}")
 
 
+def command_names() -> set[str]:
+    """Names of the registered CLI subcommands.
+
+    Used by the entry-point router to tell ``clappy <subcommand>`` apart from
+    ``clappy <spec>``. Derived from the Typer app so new commands are picked up
+    automatically.
+    """
+    from typer.main import get_command
+
+    click_command = get_command(app)
+    return set(getattr(click_command, "commands", {}).keys())
+
+
 if __name__ == "__main__":
     app()

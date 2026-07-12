@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 
 from textual.app import App, ComposeResult
-from textual.containers import Horizontal, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Footer, Header, Input, Static, Tree
 
 from clappy.core.spec import LoadedSpec, load_spec
@@ -41,44 +41,67 @@ class ClappyApp(App[None]):
     #loadbar { height: 3; padding: 0 1; }
     #source { width: 1fr; }
     #body { height: 1fr; }
-    #endpoints { width: 46; border-right: solid $panel; }
+    #sidebar { width: 48; border-right: solid $panel; }
+    #filter { height: 3; }
+    #endpoints { height: 1fr; }
     #detailwrap { width: 1fr; }
     #detail { padding: 1 2; }
     """
 
     BINDINGS = [
         ("l", "focus_source", "Load spec"),
+        ("/", "focus_filter", "Filter"),
         ("r", "reload", "Reload"),
         ("q", "quit", "Quit"),
     ]
 
-    def __init__(self) -> None:
+    def __init__(self, initial_spec: str | None = None) -> None:
         super().__init__()
         self.loaded: LoadedSpec | None = None
         self.current_operation: Operation | None = None
+        self._initial_spec = initial_spec
+        self._filter = ""
 
     def compose(self) -> ComposeResult:
         yield Header()
         with Horizontal(id="loadbar"):
-            yield Input(value=DEFAULT_SPEC, placeholder=_PLACEHOLDER, id="source")
+            yield Input(
+                value=self._initial_spec or DEFAULT_SPEC,
+                placeholder=_PLACEHOLDER,
+                id="source",
+            )
         with Horizontal(id="body"):
-            yield Tree("No spec loaded", id="endpoints")
+            with Vertical(id="sidebar"):
+                yield Input(placeholder="Filter endpoints (path, name, tag)…", id="filter")
+                yield Tree("No spec loaded", id="endpoints")
             yield VerticalScroll(Static(_WELCOME, id="detail"), id="detailwrap")
         yield Footer()
 
     def on_mount(self) -> None:
         self.query_one("#source", Input).focus()
+        if self._initial_spec:
+            self.run_worker(self._load(self._initial_spec), exclusive=True)
 
     # -- actions -----------------------------------------------------------
 
     def action_focus_source(self) -> None:
         self.query_one("#source", Input).focus()
 
+    def action_focus_filter(self) -> None:
+        self.query_one("#filter", Input).focus()
+
     async def action_reload(self) -> None:
         await self._load(self.query_one("#source", Input).value)
 
     async def on_input_submitted(self, event: Input.Submitted) -> None:
-        await self._load(event.value)
+        if event.input.id == "source":
+            await self._load(event.value)
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id == "filter":
+            self._filter = event.value
+            if self.loaded is not None:
+                self._populate_tree()
 
     def on_tree_node_selected(self, event: Tree.NodeSelected) -> None:
         operation = event.node.data
@@ -109,13 +132,34 @@ class ClappyApp(App[None]):
         api = self.loaded.api
         tree = self.query_one("#endpoints", Tree)
         tree.clear()
-        tree.root.set_label(f"{api.title}  ·  {len(api.operations)} ops")
+
+        term = self._filter.strip().lower()
+        shown = 0
         for tag, operations in sorted(api.by_tag().items()):
-            tag_node = tree.root.add(f"{tag}  ({len(operations)})", expand=True)
-            for operation in sorted(operations, key=lambda op: op.path):
+            matches = [op for op in operations if _matches(op, term)]
+            if not matches:
+                continue
+            shown += len(matches)
+            tag_node = tree.root.add(f"{tag}  ({len(matches)})", expand=True)
+            for operation in sorted(matches, key=lambda op: op.path):
                 tag_node.add_leaf(operation.label, data=operation)
+
+        counted = f"{shown} ops" if not term else f"{shown} of {len(api.operations)} ops"
+        tree.root.set_label(f"{api.title}  ·  {counted}")
         tree.root.expand()
 
 
-def run() -> None:
-    ClappyApp().run()
+def _matches(operation: Operation, term: str) -> bool:
+    """Whether an operation matches the filter term (case-insensitive substring)."""
+    if not term:
+        return True
+    return (
+        term in operation.label.lower()
+        or term in operation.operation_id.lower()
+        or any(term in tag.lower() for tag in operation.tags)
+        or (operation.summary is not None and term in operation.summary.lower())
+    )
+
+
+def run(initial_spec: str | None = None) -> None:
+    ClappyApp(initial_spec).run()

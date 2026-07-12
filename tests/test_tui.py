@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 from rich.console import Group
-from textual.widgets import Tree
+from textual.widgets import Input, Tree
 
 from clappy.core.spec import load_spec
 from clappy.core.spec.model import Operation
 from clappy.tui.app import ClappyApp
 from clappy.tui.render import render_operation, schema_type
 from tests.conftest import PETSTORE
+
+
+def _leaf_labels(tree: Tree) -> list[str]:
+    return [str(leaf.label) for tag in tree.root.children for leaf in tag.children]
 
 
 def test_schema_type_labels() -> None:
@@ -61,3 +65,44 @@ async def test_tui_reports_bad_spec_without_crashing() -> None:
         # No spec loaded, tree stays empty, app is still alive.
         assert app.loaded is None
         assert len(app.query_one("#endpoints", Tree).root.children) == 0
+
+
+async def test_tui_filter_narrows_the_tree() -> None:
+    app = ClappyApp()
+    async with app.run_test() as pilot:
+        await app._load(str(PETSTORE))
+        await pilot.pause()
+        tree = app.query_one("#endpoints", Tree)
+        assert len(_leaf_labels(tree)) == 19
+
+        # Typing in the filter box narrows the tree live.
+        filter_box = app.query_one("#filter", Input)
+        app.on_input_changed(Input.Changed(filter_box, "findByStatus"))
+        await pilot.pause()
+        assert _leaf_labels(tree) == ["GET /pet/findByStatus"]
+
+        # Clearing the filter restores everything.
+        app.on_input_changed(Input.Changed(filter_box, ""))
+        await pilot.pause()
+        assert len(_leaf_labels(tree)) == 19
+
+
+async def test_tui_filter_matches_by_tag() -> None:
+    app = ClappyApp()
+    async with app.run_test() as pilot:
+        await app._load(str(PETSTORE))
+        await pilot.pause()
+        tree = app.query_one("#endpoints", Tree)
+        app.on_input_changed(Input.Changed(app.query_one("#filter", Input), "user"))
+        await pilot.pause()
+        # Only the "user" tag group survives.
+        assert {str(node.label).split()[0] for node in tree.root.children} == {"user"}
+
+
+async def test_tui_preloads_initial_spec() -> None:
+    app = ClappyApp(initial_spec=str(PETSTORE))
+    async with app.run_test() as pilot:
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert app.loaded is not None
+        assert len(_leaf_labels(app.query_one("#endpoints", Tree))) == 19
