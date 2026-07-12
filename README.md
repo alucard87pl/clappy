@@ -9,12 +9,16 @@ read formatted responses. TUI-first, with a scriptable CLI underneath.
 
 Early development. Built in milestones:
 
-1. **Spec core** — project scaffold + version-agnostic `ApiModel`, spec loader with
-   validation and lazy `$ref` resolution, OpenAPI 3.x normalizer. ← _in progress_
+1. **Spec core** ✅ — project scaffold + version-agnostic `ApiModel`, spec loader with
+   validation and lazy `$ref` resolution, OpenAPI 3.x normalizer.
 2. **Requests + auth + CLI** — httpx client, request builder/validator/exporter,
    apiKey/Bearer/Basic auth, and the `load`/`ls`/`show`/`call`/`auth`/`export` CLI.
 3. **TUI** — Textual app: endpoint tree, operation form, auth modal, response viewer.
 4. **Polish** — command palette, history browser, export, and the Swagger 2.0 seam.
+
+A **read-only TUI explorer** already ships ahead of milestone 3: run `clappy` to load a
+spec and browse operations (parameters, request body schema, responses, security). Sending
+live requests arrives with the milestone-2 HTTP client.
 
 ## Architecture
 
@@ -33,10 +37,18 @@ uv run pytest -m live         # opt-in live tests against public APIs
 uv run ruff check .           # lint
 ```
 
-## Usage (target)
+## Usage
+
+Available now — the TUI explorer:
 
 ```sh
-clappy                                   # launch the TUI
+clappy            # launch the explorer (the load field is prefilled with the Petstore);
+                  # press Enter to load, then browse endpoints on the left
+```
+
+Target CLI (milestone 2):
+
+```sh
 clappy load https://petstore3.swagger.io/api/v3/openapi.json
 clappy ls --tag pet
 clappy call findPetsByStatus --param status=available
