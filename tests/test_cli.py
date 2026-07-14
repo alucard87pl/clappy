@@ -117,6 +117,18 @@ def test_history_records_lists_shows_and_clears(workspace_env: Path, httpx_mock)
     assert "No history" in runner.invoke(app, ["history"]).output
 
 
+def test_call_save_writes_response_body(workspace_env: Path, tmp_path: Path, httpx_mock) -> None:
+    out = tmp_path / "resp.json"
+    httpx_mock.add_response(json={"id": 7}, headers={"Content-Type": "application/json"})
+    result = runner.invoke(app, [
+        "call", "getPetById", "--param", "petId=7", "--server", "https://api.test/v3",
+        "--no-auth", "--save", str(out),
+    ])
+    assert result.exit_code == 0, result.output
+    assert '"id"' in out.read_text(encoding="utf-8")
+    assert "Saved" in result.output
+
+
 def test_call_signs_with_stored_apikey(
     workspace_env: Path, memory_keyring: dict, httpx_mock
 ) -> None:

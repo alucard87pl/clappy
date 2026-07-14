@@ -13,6 +13,7 @@ Commands:
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 import typer
 from rich.console import Console
@@ -147,6 +148,7 @@ def call(
     profile: str = typer.Option("default", "--profile", help="Credential profile."),
     spec: str | None = typer.Option(None, "--spec", "-s"),
     no_auth: bool = typer.Option(False, "--no-auth", help="Do not attach stored credentials."),
+    save: str | None = typer.Option(None, "--save", help="Write the response body to this file."),
 ) -> None:
     """Build, sign, and send a request; print the response."""
     ws = _workspace()
@@ -159,6 +161,12 @@ def call(
         _fail(f"Request failed: {exc}")
     _print_response(response)
     _record_history(name, loaded, operation_id, request, response)
+    if save is not None:
+        try:
+            written = Path(save).write_bytes(response.content)
+        except OSError as exc:
+            _fail(f"Could not write response: {exc}")
+        console.print(f"[dim]Saved {written} bytes to {save}[/]")
 
 
 @app.command()

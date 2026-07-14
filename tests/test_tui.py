@@ -243,6 +243,31 @@ async def test_tui_history_records_and_selects(memory_keyring, httpx_mock) -> No
         assert app.query_one("#tabs", TabbedContent).active == "tab-response"
 
 
+async def test_tui_save_response_writes_file(
+    memory_keyring, httpx_mock, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    httpx_mock.add_response(status_code=200, json={"id": 10},
+                            headers={"Content-Type": "application/json"})
+    app = ClappyApp()
+    async with app.run_test() as pilot:
+        await app._load(str(PETSTORE))
+        await pilot.pause()
+        leaf = _find_leaf(app.query_one("#endpoints", Tree), "GET /pet/{petId}")
+        await app.on_tree_node_selected(Tree.NodeSelected(leaf))
+        await pilot.pause()
+        app._server_input.value = "https://api.test/v3"
+        app._param_inputs[("path", "petId")].value = "10"
+        await app._send()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        app._save_response()
+        files = list(tmp_path.glob("clappy-response-*.json"))
+        assert len(files) == 1
+        assert '"id"' in files[0].read_text(encoding="utf-8")
+
+
 async def test_tui_send_without_operation_warns() -> None:
     app = ClappyApp()
     async with app.run_test() as pilot:

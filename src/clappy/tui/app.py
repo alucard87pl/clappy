@@ -13,6 +13,8 @@ the same builder, auth injection, and HTTP client the CLI uses.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
+from pathlib import Path
 
 from textual.app import App, ComposeResult, SystemCommand
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -92,6 +94,7 @@ class ClappyApp(App[None]):
         ("/", "focus_filter", "Filter"),
         ("a", "auth", "Auth"),
         ("ctrl+s", "send", "Send"),
+        ("ctrl+o", "save_response", "Save resp"),
         ("r", "reload", "Reload"),
         ("q", "quit", "Quit"),
     ]
@@ -151,6 +154,9 @@ class ClappyApp(App[None]):
                                 lambda: self.run_worker(self._send()))
             yield SystemCommand("Copy request as curl", "Copy the built request to the clipboard",
                                 self._copy_curl)
+        if self.last_response is not None:
+            yield SystemCommand("Save response", "Write the last response body to a file",
+                                self._save_response)
 
     # -- actions -----------------------------------------------------------
 
@@ -168,6 +174,9 @@ class ClappyApp(App[None]):
 
     async def action_auth(self) -> None:
         await self._open_auth()
+
+    def action_save_response(self) -> None:
+        self._save_response()
 
     async def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id == "source":
@@ -388,6 +397,19 @@ class ClappyApp(App[None]):
         except AuthError as exc:
             self.notify(f"Auth: {exc}", severity="warning")
 
+    def _save_response(self) -> None:
+        if self.last_response is None:
+            self.notify("No response to save yet.", severity="warning")
+            return
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        path = Path.cwd() / f"clappy-response-{stamp}.{_extension(self.last_response.content_type)}"
+        try:
+            path.write_bytes(self.last_response.content)
+        except OSError as exc:
+            self.notify(str(exc), title="Could not save", severity="error")
+            return
+        self.notify(f"Saved response to {path}")
+
     def _copy_curl(self) -> None:
         if self.current_operation is None:
             self.notify("Select an operation first.", severity="warning")
@@ -481,6 +503,19 @@ def _applicable_schemes(operation: Operation) -> list[str]:
         for name in requirement.schemes:
             names.setdefault(name, None)
     return list(names)
+
+
+def _extension(content_type: str | None) -> str:
+    ct = (content_type or "").lower()
+    if "json" in ct:
+        return "json"
+    if "xml" in ct:
+        return "xml"
+    if "html" in ct:
+        return "html"
+    if "text/" in ct:
+        return "txt"
+    return "bin"
 
 
 def _cred_stored(identity: str, scheme_name: str) -> bool:
