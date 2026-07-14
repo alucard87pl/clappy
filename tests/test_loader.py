@@ -74,7 +74,15 @@ def test_validation_can_be_skipped() -> None:
     assert loaded.api.operations == ()
 
 
-def test_swagger_2_is_unsupported() -> None:
+def test_swagger_2_loads() -> None:
+    loaded = load_spec(
+        {"swagger": "2.0", "info": {"title": "old", "version": "1"}, "paths": {}},
+        validate=False,
+    )
+    assert loaded.api.spec_version == "2.0"
+
+
+def test_unknown_swagger_version_is_unsupported() -> None:
     with pytest.raises(UnsupportedSpecError):
-        load_spec({"swagger": "2.0", "info": {"title": "old", "version": "1"}, "paths": {}},
+        load_spec({"swagger": "1.2", "info": {"title": "old", "version": "1"}, "paths": {}},
                   validate=False)

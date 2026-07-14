@@ -40,15 +40,18 @@ HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "tra
 
 def normalize(raw: dict[str, Any]) -> Api:
     """Map a raw spec document into an :class:`Api`, dispatching on version."""
+    swagger = raw.get("swagger")
+    if swagger is not None:
+        if str(swagger).startswith("2."):
+            from clappy.core.spec.swagger2 import Swagger2Adapter
+
+            return Swagger2Adapter(raw).build()
+        raise UnsupportedSpecError(f"Unsupported Swagger version {swagger!r}.")
+
     openapi = raw.get("openapi")
     if openapi is None:
-        if raw.get("swagger"):
-            raise UnsupportedSpecError(
-                "Swagger 2.0 documents are not supported yet (planned); clappy targets "
-                "OpenAPI 3.x for now."
-            )
         raise UnsupportedSpecError(
-            "Document has no 'openapi' version field; not an OpenAPI 3.x spec."
+            "Document has no 'openapi' or 'swagger' version field."
         )
     version = str(openapi)
     if not version.startswith("3."):
