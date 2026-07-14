@@ -75,3 +75,23 @@ def _require(credential: Credential, expected: type, scheme: SecurityScheme):
             f"got {type(credential).__name__}."
         )
     return credential
+
+
+def credential_from_value(scheme: SecurityScheme, value: str) -> Credential:
+    """Build the right :class:`Credential` from a single user-entered string.
+
+    apiKey / bearer / oauth2 take the value directly; HTTP Basic expects
+    ``username:password``.
+    """
+    if scheme.type is SecuritySchemeType.API_KEY:
+        return ApiKeyCredential(value=value)
+    if scheme.type in (SecuritySchemeType.OAUTH2, SecuritySchemeType.OPEN_ID_CONNECT):
+        return BearerCredential(token=value)
+    if scheme.type is SecuritySchemeType.HTTP:
+        if (scheme.scheme or "").lower() == "basic":
+            if ":" not in value:
+                raise AuthError("Basic auth expects 'username:password'.")
+            username, password = value.split(":", 1)
+            return BasicCredential(username=username, password=password)
+        return BearerCredential(token=value)
+    raise AuthError(f"Cannot build a credential for scheme type {scheme.type.value!r}.")

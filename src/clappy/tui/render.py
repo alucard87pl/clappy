@@ -18,7 +18,7 @@ from rich.table import Table
 from rich.text import Text
 
 from clappy.core.http import HttpResponse
-from clappy.core.spec.model import Operation
+from clappy.core.spec.model import Operation, SecurityScheme, SecuritySchemeType
 from clappy.core.spec.refs import SchemaResolver
 
 # Cap on the expanded-schema JSON preview so a huge model does not flood the pane.
@@ -50,6 +50,20 @@ def schema_type(schema: dict[str, Any] | None) -> str:
     if any(key in schema for key in ("allOf", "oneOf", "anyOf")):
         return "composed"
     return "object" if "properties" in schema else "any"
+
+
+def auth_hint(scheme: SecurityScheme | None) -> str:
+    """A short hint for what to type as a credential for ``scheme``."""
+    if scheme is None:
+        return "value"
+    if scheme.type is SecuritySchemeType.API_KEY:
+        location = scheme.location.value if scheme.location else "header"
+        return f"apiKey in {location}"
+    if scheme.type is SecuritySchemeType.HTTP:
+        return "user:pass" if (scheme.scheme or "").lower() == "basic" else "bearer token"
+    if scheme.type in (SecuritySchemeType.OAUTH2, SecuritySchemeType.OPEN_ID_CONNECT):
+        return "access token"
+    return "value"
 
 
 def render_operation(op: Operation, resolver: SchemaResolver | None = None) -> RenderableType:

@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 import tomlkit
 
 from clappy.core.spec import LoadedSpec, load_spec
+from clappy.core.spec.model import Server
 
 _ENV_DIR = "CLAPPY_CONFIG_DIR"
 
@@ -48,6 +49,16 @@ def default_root() -> Path:
 def slugify(text: str) -> str:
     slug = re.sub(r"[^0-9A-Za-z]+", "-", text).strip("-").lower()
     return slug[:48] or "spec"
+
+
+def spec_identity(loaded: LoadedSpec) -> str:
+    """A stable keychain identity for a loaded spec.
+
+    Matches the default name the CLI caches under (``slugify(title)``), so credentials
+    stored from the TUI and the CLI line up when the spec was loaded without an explicit
+    name.
+    """
+    return slugify(loaded.api.title)
 
 
 class Workspace:
@@ -160,6 +171,14 @@ class Workspace:
         auth = data["specs"].get(name, {}).get("auth", {}).get(profile, {})
         auth.pop(scheme, None)
         self._write(data)
+
+
+def expand_server_url(server: Server) -> str:
+    """Substitute a server's ``{variable}`` placeholders with their declared defaults."""
+    url = server.url
+    for name, variable in server.variables.items():
+        url = url.replace("{" + name + "}", variable.default)
+    return url
 
 
 def absolute_base_url(server: str, origin: str | None) -> str:

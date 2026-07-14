@@ -2,14 +2,30 @@
 
 from __future__ import annotations
 
+import pytest
 from rich.console import Group
-from textual.widgets import Input, Tree
+from textual.widgets import Input, Select, Tree
 
+from clappy.core.auth import ApiKeyCredential, load_credential, save_credential
 from clappy.core.spec import load_spec
 from clappy.core.spec.model import Operation
+from clappy.core.workspace import spec_identity
 from clappy.tui.app import ClappyApp
 from clappy.tui.render import render_operation, schema_type
-from tests.conftest import PETSTORE
+from clappy.tui.screens import AuthScreen
+from tests.conftest import PETSTORE, minimal_spec
+
+
+@pytest.fixture
+def memory_keyring(monkeypatch: pytest.MonkeyPatch) -> dict:
+    mem: dict[tuple[str, str], str] = {}
+    monkeypatch.setattr("clappy.core.auth.store.keyring.set_password",
+                        lambda s, u, p: mem.__setitem__((s, u), p))
+    monkeypatch.setattr("clappy.core.auth.store.keyring.get_password",
+                        lambda s, u: mem.get((s, u)))
+    monkeypatch.setattr("clappy.core.auth.store.keyring.delete_password",
+                        lambda s, u: mem.pop((s, u), None))
+    return mem
 
 
 def _leaf_labels(tree: Tree) -> list[str]:
@@ -116,7 +132,7 @@ async def test_tui_preloads_initial_spec() -> None:
         assert len(_leaf_labels(app.query_one("#endpoints", Tree))) == 19
 
 
-async def test_tui_send_builds_signs_and_shows_response(httpx_mock) -> None:
+async def test_tui_send_builds_signs_and_shows_response(memory_keyring, httpx_mock) -> None:
     httpx_mock.add_response(status_code=200, json={"id": 10, "name": "doggie"},
                             headers={"Content-Type": "application/json"})
     app = ClappyApp()
@@ -124,14 +140,15 @@ async def test_tui_send_builds_signs_and_shows_response(httpx_mock) -> None:
         await app._load(str(PETSTORE))
         await pilot.pause()
 
+        # Store an api_key credential (as the auth modal would) so send picks it up.
+        save_credential(spec_identity(app.loaded), "api_key", ApiKeyCredential("secret-key"))
+
         leaf = _find_leaf(app.query_one("#endpoints", Tree), "GET /pet/{petId}")
         await app.on_tree_node_selected(Tree.NodeSelected(leaf))
         await pilot.pause()
 
-        # Fill the request form: absolute server, path param, and an inline api key.
         app._server_input.value = "https://api.test/v3"
         app._param_inputs[("path", "petId")].value = "10"
-        app._auth_inputs["api_key"].value = "secret-key"
 
         await app._send()
         await app.workers.wait_for_complete()
@@ -142,6 +159,58 @@ async def test_tui_send_builds_signs_and_shows_response(httpx_mock) -> None:
         sent = httpx_mock.get_request()
         assert str(sent.url) == "https://api.test/v3/pet/10"
         assert sent.headers["api_key"] == "secret-key"
+
+
+async def test_auth_modal_saves_credential(memory_keyring) -> None:
+    app = ClappyApp()
+    async with app.run_test() as pilot:
+        await app._load(str(PETSTORE))
+        await pilot.pause()
+        identity = spec_identity(app.loaded)
+
+        screen = AuthScreen(app.loaded.api, identity)
+        await app.push_screen(screen)
+        await pilot.pause()
+        for name, field in screen._fields:
+            if name == "api_key":
+                field.value = "kkk"
+        screen._save()
+        await pilot.pause()
+
+        assert load_credential(identity, "api_key") == ApiKeyCredential("kkk")
+
+
+async def test_server_select_updates_input() -> None:
+    spec = minimal_spec(
+        servers=[{"url": "https://a.test"}, {"url": "https://b.test"}],
+        paths={"/x": {"get": {"responses": {"200": {"description": "ok"}}}}},
+    )
+    app = ClappyApp()
+    async with app.run_test() as pilot:
+        app.loaded = load_spec(spec, validate=False)
+        app._populate_tree()
+        await pilot.pause()
+        await app._show_operation(app.loaded.api.operation("get_x"))
+        await pilot.pause()
+
+        select = app.query_one("#server-select", Select)
+        assert app._server_input.value == "https://a.test"
+        app.on_select_changed(Select.Changed(select, "https://b.test"))
+        await pilot.pause()
+        assert app._server_input.value == "https://b.test"
+
+
+async def test_command_palette_lists_actions() -> None:
+    app = ClappyApp()
+    async with app.run_test() as pilot:
+        await app._load(str(PETSTORE))
+        await pilot.pause()
+        await app.on_tree_node_selected(
+            Tree.NodeSelected(_find_leaf(app.query_one("#endpoints", Tree), "GET /pet/{petId}"))
+        )
+        await pilot.pause()
+        titles = {command.title for command in app.get_system_commands(app.screen)}
+        assert {"Load spec", "Set auth…", "Send request", "Copy request as curl"} <= titles
 
 
 async def test_tui_send_without_operation_warns() -> None:

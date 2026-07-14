@@ -2,25 +2,28 @@
 
 Left: a searchable endpoint tree. Right: a tabbed pane —
   Info      the operation's parameters, body schema, responses, security
-  Request   a form (server + per-parameter inputs + JSON body + inline auth) and Send
+  Request   a form (server selector + per-parameter inputs + JSON body) and Send
   Response  the status, headers, and body of the last call
 
-Everything runs on ``clappy.core``: the same builder, auth injection, and HTTP client the
-CLI uses, so the TUI is a thin presentation layer with no request logic of its own.
+Credentials are managed in a modal (``a`` / command palette) and stored in the OS keychain,
+so the TUI reuses saved auth the same way the CLI does. Everything runs on ``clappy.core``:
+the same builder, auth injection, and HTTP client the CLI uses.
 """
 
 from __future__ import annotations
 
 import asyncio
 
-from textual.app import App, ComposeResult
+from textual.app import App, ComposeResult, SystemCommand
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import Screen
 from textual.widgets import (
     Button,
     Footer,
     Header,
     Input,
     Label,
+    Select,
     Static,
     TabbedContent,
     TabPane,
@@ -28,21 +31,26 @@ from textual.widgets import (
     Tree,
 )
 
-from clappy.core.auth import (
-    ApiKeyCredential,
-    AuthError,
-    BasicCredential,
-    BearerCredential,
-    Credential,
-    apply,
-)
+from clappy.core.auth import AuthError, apply, load_credential
 from clappy.core.http import HttpError, HttpResponse, asend
-from clappy.core.request import BuildError, RequestInputs, build_request
+from clappy.core.request import BuildError, RequestInputs, build_request, to_curl
 from clappy.core.spec import LoadedSpec, load_spec
 from clappy.core.spec.errors import SpecError
-from clappy.core.spec.model import Operation, ParameterLocation, SecurityScheme, SecuritySchemeType
-from clappy.core.workspace import WorkspaceError, absolute_base_url
-from clappy.tui.render import body_skeleton, render_operation, render_response, schema_type
+from clappy.core.spec.model import Operation, ParameterLocation
+from clappy.core.workspace import (
+    WorkspaceError,
+    absolute_base_url,
+    expand_server_url,
+    spec_identity,
+)
+from clappy.tui.render import (
+    auth_hint,
+    body_skeleton,
+    render_operation,
+    render_response,
+    schema_type,
+)
+from clappy.tui.screens import AuthScreen
 
 DEFAULT_SPEC = "https://petstore3.swagger.io/api/v3/openapi.json"
 
@@ -79,6 +87,7 @@ class ClappyApp(App[None]):
     BINDINGS = [
         ("l", "focus_source", "Load spec"),
         ("/", "focus_filter", "Filter"),
+        ("a", "auth", "Auth"),
         ("ctrl+s", "send", "Send"),
         ("r", "reload", "Reload"),
         ("q", "quit", "Quit"),
@@ -95,7 +104,6 @@ class ClappyApp(App[None]):
         self._server_input: Input | None = None
         self._body_input: TextArea | None = None
         self._param_inputs: dict[tuple[str, str], Input] = {}
-        self._auth_inputs: dict[str, Input] = {}
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -121,6 +129,22 @@ class ClappyApp(App[None]):
         if self._initial_spec:
             self.run_worker(self._load(self._initial_spec), exclusive=True)
 
+    # -- command palette ---------------------------------------------------
+
+    def get_system_commands(self, screen: Screen):
+        yield from super().get_system_commands(screen)
+        yield SystemCommand("Load spec", "Focus the spec load field", self.action_focus_source)
+        yield SystemCommand("Filter endpoints", "Focus the endpoint filter",
+                            self.action_focus_filter)
+        if self.loaded is not None:
+            yield SystemCommand("Set auth…", "Manage credentials for this spec",
+                                lambda: self.run_worker(self._open_auth()))
+        if self.current_operation is not None:
+            yield SystemCommand("Send request", "Send the current request",
+                                lambda: self.run_worker(self._send()))
+            yield SystemCommand("Copy request as curl", "Copy the built request to the clipboard",
+                                self._copy_curl)
+
     # -- actions -----------------------------------------------------------
 
     def action_focus_source(self) -> None:
@@ -135,6 +159,9 @@ class ClappyApp(App[None]):
     async def action_send(self) -> None:
         await self._send()
 
+    async def action_auth(self) -> None:
+        await self._open_auth()
+
     async def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id == "source":
             await self._load(event.value)
@@ -144,6 +171,14 @@ class ClappyApp(App[None]):
             self._filter = event.value
             if self.loaded is not None:
                 self._populate_tree()
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        if (
+            event.select.id == "server-select"
+            and self._server_input is not None
+            and event.value is not Select.BLANK
+        ):
+            self._server_input.value = str(event.value)
 
     async def on_tree_node_selected(self, event: Tree.NodeSelected) -> None:
         operation = event.node.data
@@ -202,15 +237,12 @@ class ClappyApp(App[None]):
     # -- request form ------------------------------------------------------
 
     def _build_form(self, operation: Operation) -> list:
+        assert self.loaded is not None
         self._param_inputs = {}
-        self._auth_inputs = {}
         self._body_input = None
 
         widgets: list = [Label(operation.label, classes="section")]
-
-        widgets.append(Label("Server", classes="field-label"))
-        self._server_input = Input(value=self._default_base(operation), id="req-server")
-        widgets.append(self._server_input)
+        widgets.extend(self._server_widgets(operation))
 
         if operation.parameters:
             widgets.append(Label("Parameters", classes="section"))
@@ -229,33 +261,59 @@ class ClappyApp(App[None]):
             media_type = media.media_type if media else "application/json"
             widgets.append(Label(f"Body ({media_type})", classes="section"))
             skeleton = ""
-            if media is not None and self.loaded is not None:
+            if media is not None:
                 skeleton = body_skeleton(media.schema, self.loaded.resolver)
             self._body_input = TextArea(skeleton, id="req-body")
             widgets.append(self._body_input)
 
-        schemes = _applicable_schemes(operation)
-        if schemes and self.loaded is not None:
-            widgets.append(Label("Auth", classes="section"))
-            for name in schemes:
-                scheme = self.loaded.api.security_schemes.get(name)
-                hint = _auth_hint(scheme)
-                widgets.append(Label(f"{name} — {hint}", classes="field-label"))
-                field = Input(password=True, placeholder=hint)
-                self._auth_inputs[name] = field
-                widgets.append(field)
-
+        widgets.extend(self._auth_status_widgets(operation))
         widgets.append(Button("Send", id="send", variant="primary"))
         return widgets
 
-    def _default_base(self, operation: Operation) -> str:
+    def _server_widgets(self, operation: Operation) -> list:
         assert self.loaded is not None
         servers = operation.servers or self.loaded.api.servers
-        server = servers[0].url if servers else "/"
-        try:
-            return absolute_base_url(server, self.loaded.origin)
-        except WorkspaceError:
-            return server  # relative + non-URL origin: let the user complete it
+        options: list[tuple[str, str]] = []
+        for server in servers:
+            raw = expand_server_url(server)
+            try:
+                url = absolute_base_url(raw, self.loaded.origin)
+            except WorkspaceError:
+                url = raw  # relative + non-URL origin: let the user complete it
+            options.append((server.description or url, url))
+        default = options[0][1] if options else "/"
+
+        widgets: list = [Label("Server", classes="field-label")]
+        if len(options) > 1:
+            widgets.append(Select(options, value=default, allow_blank=False, id="server-select"))
+        self._server_input = Input(value=default, id="req-server")
+        widgets.append(self._server_input)
+        return widgets
+
+    def _auth_status_widgets(self, operation: Operation) -> list:
+        assert self.loaded is not None
+        schemes = _applicable_schemes(operation)
+        if not schemes:
+            return []
+        identity = spec_identity(self.loaded)
+        widgets: list = [Label("Auth", classes="section")]
+        for name in schemes:
+            scheme = self.loaded.api.security_schemes.get(name)
+            state = "[green]stored[/]" if _cred_stored(identity, name) else "[yellow]not set[/]"
+            widgets.append(Label(f"{name} — {auth_hint(scheme)} · {state}", classes="field-label"))
+        widgets.append(Label("Press [b]a[/] to set credentials.", classes="field-label"))
+        return widgets
+
+    # -- auth modal --------------------------------------------------------
+
+    async def _open_auth(self) -> None:
+        if self.loaded is None:
+            self.notify("Load a spec first.", severity="warning")
+            return
+        identity = spec_identity(self.loaded)
+        saved = await self.push_screen_wait(AuthScreen(self.loaded.api, identity))
+        if saved and self.current_operation is not None:
+            await self._show_operation(self.current_operation)  # refresh stored/not-set state
 
     # -- sending -----------------------------------------------------------
 
@@ -298,14 +356,41 @@ class ClappyApp(App[None]):
                 inputs.body = text
 
         request = build_request(operation, base_url, inputs)
-
-        for name, field in self._auth_inputs.items():
-            value = field.value.strip()
-            if not value:
-                continue
-            scheme = self.loaded.api.security_schemes[name]
-            apply(request, scheme, _credential_for_scheme(scheme, value))
+        self._sign(request)
         return request
+
+    def _sign(self, request) -> None:
+        operation = self.current_operation
+        if operation is None or not operation.security or self.loaded is None:
+            return
+        identity = spec_identity(self.loaded)
+        schemes = self.loaded.api.security_schemes
+        try:
+            for requirement in operation.security:
+                resolved = []
+                for name in requirement.schemes:
+                    credential = load_credential(identity, name)
+                    if credential is None:
+                        break
+                    resolved.append((name, credential))
+                else:
+                    for name, credential in resolved:
+                        apply(request, schemes[name], credential)
+                    return
+        except AuthError as exc:
+            self.notify(f"Auth: {exc}", severity="warning")
+
+    def _copy_curl(self) -> None:
+        if self.current_operation is None:
+            self.notify("Select an operation first.", severity="warning")
+            return
+        try:
+            request = self._build_from_form()
+        except (BuildError, WorkspaceError, AuthError, ValueError) as exc:
+            self.notify(str(exc), title="Cannot build request", severity="error")
+            return
+        self.copy_to_clipboard(to_curl(request))
+        self.notify("Copied request as curl to the clipboard.")
 
     async def _dispatch(self, request) -> None:
         try:
@@ -355,32 +440,11 @@ def _applicable_schemes(operation: Operation) -> list[str]:
     return list(names)
 
 
-def _auth_hint(scheme: SecurityScheme | None) -> str:
-    if scheme is None:
-        return "value"
-    if scheme.type is SecuritySchemeType.API_KEY:
-        location = scheme.location.value if scheme.location else "header"
-        return f"apiKey in {location}"
-    if scheme.type is SecuritySchemeType.HTTP:
-        return "user:pass" if (scheme.scheme or "").lower() == "basic" else "bearer token"
-    if scheme.type in (SecuritySchemeType.OAUTH2, SecuritySchemeType.OPEN_ID_CONNECT):
-        return "access token"
-    return "value"
-
-
-def _credential_for_scheme(scheme: SecurityScheme, value: str) -> Credential:
-    if scheme.type is SecuritySchemeType.API_KEY:
-        return ApiKeyCredential(value=value)
-    if scheme.type in (SecuritySchemeType.OAUTH2, SecuritySchemeType.OPEN_ID_CONNECT):
-        return BearerCredential(token=value)
-    if scheme.type is SecuritySchemeType.HTTP:
-        if (scheme.scheme or "").lower() == "basic":
-            if ":" not in value:
-                raise ValueError("Basic auth expects 'username:password'.")
-            username, password = value.split(":", 1)
-            return BasicCredential(username=username, password=password)
-        return BearerCredential(token=value)
-    raise ValueError(f"Cannot build a credential for scheme type {scheme.type.value!r}.")
+def _cred_stored(identity: str, scheme_name: str) -> bool:
+    try:
+        return load_credential(identity, scheme_name) is not None
+    except AuthError:
+        return False
 
 
 def run(initial_spec: str | None = None) -> None:
