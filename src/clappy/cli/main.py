@@ -31,6 +31,7 @@ from clappy.core.auth import (
     load_credential,
     save_credential,
 )
+from clappy.core.history import HistoryStore, entry_from, sensitive_keys
 from clappy.core.http import HttpError, PreparedRequest, send
 from clappy.core.request import RequestInputs, build_request, to_curl, to_httpx
 from clappy.core.spec import LoadedSpec, load_spec
@@ -149,7 +150,7 @@ def call(
 ) -> None:
     """Build, sign, and send a request; print the response."""
     ws = _workspace()
-    _name, loaded, _op, request = _prepare(
+    name, loaded, _op, request = _prepare(
         ws, spec, operation_id, param, header, body, server, profile, sign=not no_auth
     )
     try:
@@ -157,6 +158,7 @@ def call(
     except HttpError as exc:
         _fail(f"Request failed: {exc}")
     _print_response(response)
+    _record_history(name, loaded, operation_id, request, response)
 
 
 @app.command()
@@ -182,6 +184,54 @@ def export(
         console.print(to_httpx(request))
     else:
         _fail("--as must be 'curl' or 'httpx'.")
+
+
+@app.command()
+def history(
+    index: int | None = typer.Argument(None, help="Show this entry in detail (1 = newest)."),
+    spec: str | None = typer.Option(None, "--spec", "-s"),
+    limit: int = typer.Option(20, "--limit", "-n", help="How many recent entries to list."),
+    clear: bool = typer.Option(False, "--clear", help="Delete this spec's history."),
+) -> None:
+    """List recent calls for a spec, or show one in detail."""
+    from clappy.tui.render import render_response
+
+    ws = _workspace()
+    name = spec or ws.active_name()
+    if name is None:
+        _fail("No active spec.")
+    store = HistoryStore()
+    if clear:
+        store.clear(name)
+        console.print(f"Cleared history for [cyan]{name}[/].")
+        return
+
+    entries = store.recent(name, limit=limit)
+    if not entries:
+        console.print(f"[dim]No history for {name!r}.[/]")
+        return
+
+    if index is None:
+        table = Table(show_edge=False, pad_edge=False)
+        table.add_column("#", justify="right")
+        table.add_column("When", style="dim")
+        table.add_column("Method", style="bold")
+        table.add_column("Status")
+        table.add_column("operationId", style="cyan")
+        table.add_column("URL", overflow="fold")
+        for position, entry in enumerate(entries, 1):
+            color = "green" if entry.status < 400 else "red"
+            table.add_row(str(position), entry.timestamp, entry.method,
+                          f"[{color}]{entry.status}[/]", entry.operation_id, entry.url)
+        console.print(table)
+        return
+
+    if not 1 <= index <= len(entries):
+        _fail(f"No history entry #{index} (have {len(entries)}).")
+    entry = entries[index - 1]
+    console.print(f"[bold]{entry.method} {entry.url}[/]  [cyan]{entry.operation_id}[/]  "
+                  f"[dim]{entry.timestamp}[/]")
+    console.print(render_response(entry.as_response()))
 
 
 @auth_app.command("set")
@@ -250,6 +300,23 @@ def auth_rm(
 
 def _workspace() -> Workspace:
     return Workspace()
+
+
+def _record_history(
+    name: str | None,
+    loaded: LoadedSpec,
+    operation_id: str,
+    request: PreparedRequest,
+    response,
+) -> None:
+    if not name:
+        return
+    headers, params = sensitive_keys(loaded.api)
+    HistoryStore().record(
+        name,
+        entry_from(operation_id, request, response,
+                   sensitive_headers=frozenset(headers), sensitive_params=frozenset(params)),
+    )
 
 
 def _fail(message: str) -> typer.NoReturn:

@@ -15,6 +15,12 @@ PETSTORE = FIXTURES / "petstore.json"
 PETSTORE_V2 = FIXTURES / "petstore_v2.json"
 
 
+@pytest.fixture(autouse=True)
+def _isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point config/history/spec-cache at a per-test temp dir, never the real ~/.config."""
+    monkeypatch.setenv("CLAPPY_CONFIG_DIR", str(tmp_path / "clappy-config"))
+
+
 @pytest.fixture(scope="session")
 def petstore_raw() -> dict[str, Any]:
     return json.loads(PETSTORE.read_text(encoding="utf-8"))

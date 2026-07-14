@@ -98,6 +98,25 @@ def test_auth_set_list_rm(workspace_env: Path, memory_keyring: dict) -> None:
     assert "api_key" not in runner.invoke(app, ["auth", "list"]).output
 
 
+def test_history_records_lists_shows_and_clears(workspace_env: Path, httpx_mock) -> None:
+    httpx_mock.add_response(json={"id": 7}, headers={"Content-Type": "application/json"})
+    call = runner.invoke(app, [
+        "call", "getPetById", "--param", "petId=7", "--server", "https://api.test/v3", "--no-auth",
+    ])
+    assert call.exit_code == 0, call.output
+
+    listing = runner.invoke(app, ["history"])
+    assert listing.exit_code == 0
+    assert "getPetById" in listing.output
+
+    detail = runner.invoke(app, ["history", "1"])
+    assert detail.exit_code == 0
+    assert "HTTP 200" in detail.output
+
+    assert runner.invoke(app, ["history", "--clear"]).exit_code == 0
+    assert "No history" in runner.invoke(app, ["history"]).output
+
+
 def test_call_signs_with_stored_apikey(
     workspace_env: Path, memory_keyring: dict, httpx_mock
 ) -> None:

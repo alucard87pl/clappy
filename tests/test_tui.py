@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from rich.console import Group
-from textual.widgets import Input, Select, Tree
+from textual.widgets import Input, ListView, Select, TabbedContent, Tree
 
 from clappy.core.auth import ApiKeyCredential, load_credential, save_credential
 from clappy.core.spec import load_spec
@@ -211,6 +211,36 @@ async def test_command_palette_lists_actions() -> None:
         await pilot.pause()
         titles = {command.title for command in app.get_system_commands(app.screen)}
         assert {"Load spec", "Set auth…", "Send request", "Copy request as curl"} <= titles
+
+
+async def test_tui_history_records_and_selects(memory_keyring, httpx_mock) -> None:
+    httpx_mock.add_response(status_code=200, json={"id": 10},
+                            headers={"Content-Type": "application/json"})
+    app = ClappyApp()
+    async with app.run_test() as pilot:
+        await app._load(str(PETSTORE))
+        await pilot.pause()
+        leaf = _find_leaf(app.query_one("#endpoints", Tree), "GET /pet/{petId}")
+        await app.on_tree_node_selected(Tree.NodeSelected(leaf))
+        await pilot.pause()
+        app._server_input.value = "https://api.test/v3"
+        app._param_inputs[("path", "petId")].value = "10"
+        await app._send()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        # The call was recorded and appears in the History tab.
+        assert len(app._history_entries) == 1
+        history_list = app.query_one("#history-list", ListView)
+        assert len(history_list.children) == 1
+
+        # Selecting it renders that response and switches to the Response tab.
+        history_list.index = 0
+        app.on_list_view_selected(
+            ListView.Selected(history_list, history_list.children[0], 0)
+        )
+        await pilot.pause()
+        assert app.query_one("#tabs", TabbedContent).active == "tab-response"
 
 
 async def test_tui_send_without_operation_warns() -> None:

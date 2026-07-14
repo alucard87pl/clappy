@@ -23,6 +23,8 @@ from textual.widgets import (
     Header,
     Input,
     Label,
+    ListItem,
+    ListView,
     Select,
     Static,
     TabbedContent,
@@ -32,6 +34,7 @@ from textual.widgets import (
 )
 
 from clappy.core.auth import AuthError, apply, load_credential
+from clappy.core.history import HistoryEntry, HistoryStore, entry_from, sensitive_keys
 from clappy.core.http import HttpError, HttpResponse, asend
 from clappy.core.request import BuildError, RequestInputs, build_request, to_curl
 from clappy.core.spec import LoadedSpec, load_spec
@@ -104,6 +107,8 @@ class ClappyApp(App[None]):
         self._server_input: Input | None = None
         self._body_input: TextArea | None = None
         self._param_inputs: dict[tuple[str, str], Input] = {}
+        self._history = HistoryStore()
+        self._history_entries: list[HistoryEntry] = []
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -122,6 +127,8 @@ class ClappyApp(App[None]):
                                          id="form")
                 with TabPane("Response", id="tab-response"):
                     yield VerticalScroll(Static("No response yet.", id="response"))
+                with TabPane("History", id="tab-history"):
+                    yield ListView(id="history-list")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -202,6 +209,7 @@ class ClappyApp(App[None]):
             return
         self.loaded = loaded
         self._populate_tree()
+        self._refresh_history()
         api = loaded.api
         self.notify(f"Loaded “{api.title}” — {len(api.operations)} operations")
 
@@ -401,6 +409,41 @@ class ClappyApp(App[None]):
             return
         self.last_response = response
         self.query_one("#response", Static).update(render_response(response))
+        self._record_history(request, response)
+
+    # -- history -----------------------------------------------------------
+
+    def _record_history(self, request, response: HttpResponse) -> None:
+        if self.loaded is None or self.current_operation is None:
+            return
+        headers, params = sensitive_keys(self.loaded.api)
+        self._history.record(
+            spec_identity(self.loaded),
+            entry_from(self.current_operation.operation_id, request, response,
+                       sensitive_headers=frozenset(headers), sensitive_params=frozenset(params)),
+        )
+        self._refresh_history()
+
+    def _refresh_history(self) -> None:
+        if self.loaded is None:
+            return
+        self._history_entries = self._history.recent(spec_identity(self.loaded), limit=50)
+        history_list = self.query_one("#history-list", ListView)
+        history_list.clear()
+        for entry in self._history_entries:
+            history_list.append(
+                ListItem(Label(f"{entry.method} {entry.status}  {entry.operation_id}  {entry.url}"))
+            )
+
+    def on_list_view_selected(self, event: ListView.Selected) -> None:
+        if event.list_view.id != "history-list":
+            return
+        index = event.list_view.index
+        if index is None or index >= len(self._history_entries):
+            return
+        entry = self._history_entries[index]
+        self.query_one("#response", Static).update(render_response(entry.as_response()))
+        self.query_one("#tabs", TabbedContent).active = "tab-response"
 
 
 def _matches(operation: Operation, term: str) -> bool:
