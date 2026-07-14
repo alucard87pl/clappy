@@ -1,34 +1,35 @@
 # clappy
 
-A terminal client for any **OpenAPI 3.x** ("Swagger-compatible") API. Point it at a
-spec — a URL or a local JSON/YAML file — and it becomes a navigable, form-driven client:
-browse endpoints, fill in parameters and bodies, authenticate, fire live requests, and
-read formatted responses. TUI-first, with a scriptable CLI underneath.
+A terminal client for any **OpenAPI 3.x or Swagger 2.0** API. Point it at a spec — a URL or
+a local JSON/YAML file — and it becomes a navigable, form-driven client: browse endpoints,
+fill in parameters and bodies, authenticate, fire live requests, and read formatted
+responses. TUI-first, with a scriptable CLI underneath.
 
 ## Status
 
-Early development. Built in milestones:
+The four planned milestones are complete:
 
-1. **Spec core** ✅ — project scaffold + version-agnostic `ApiModel`, spec loader with
-   validation and lazy `$ref` resolution, OpenAPI 3.x normalizer.
+1. **Spec core** ✅ — version-agnostic `ApiModel`, spec loader with validation and lazy
+   `$ref` resolution, OpenAPI 3.x normalizer.
 2. **Requests + auth + CLI** ✅ — httpx client, request builder/exporter, apiKey/Bearer/Basic
-   auth, and the `load`/`ls`/`show`/`call`/`export`/`auth` CLI.
-3. **TUI** ✅ — Textual app: endpoint tree, operation form + body editor, response viewer,
-   server selector, keychain-backed auth modal, and a command palette.
-4. **Polish** — history browser, response save/export, and the Swagger 2.0 seam.
+   auth, and the `load`/`ls`/`show`/`call`/`export`/`auth`/`history` CLI.
+3. **TUI** ✅ — endpoint tree, operation form + body editor, response viewer, server
+   selector, keychain-backed auth modal, command palette, and a history tab.
+4. **Polish + compat** ✅ — request/response history, response save/export, and a **Swagger
+   2.0 adapter** that maps 2.0 specs into the same model as 3.x.
 
 Run `clappy` to load a spec, browse operations, then open the **Request** tab to fill in
-parameters / body and **send** (`Ctrl+S`) — the response shows in the **Response** tab.
-Press `a` (or use the `Ctrl+P` command palette) to store credentials in your OS keychain;
-they're reused automatically on send. The same flow is available from the CLI
-(`clappy call`).
+parameters / body and **send** (`Ctrl+S`) — the response shows in the **Response** tab, and
+past calls in the **History** tab. Press `a` (or the `Ctrl+P` command palette) to store
+credentials in your OS keychain; they're reused automatically on send. The same flow is
+available from the CLI (`clappy call`).
 
 ## Architecture
 
 All logic lives in a UI-free `clappy.core`; the Textual TUI (`clappy.tui`) and the Typer
-CLI (`clappy.cli`) are thin layers over it. A normalized, version-agnostic `ApiModel`
-means OpenAPI 3.x today (and Swagger 2.0 later) map into the same shape, so nothing
-downstream branches on spec version.
+CLI (`clappy.cli`) are thin layers over it. A normalized, version-agnostic `ApiModel` means
+OpenAPI 3.x and Swagger 2.0 map into the same shape (via separate adapters), so nothing
+downstream — request builder, auth, TUI, CLI — branches on spec version.
 
 ## Develop
 
@@ -63,11 +64,13 @@ clappy load https://api.apis.guru/v2/specs/apis.guru/2.2.0/openapi.json --name a
 clappy ls --tag store --grep order        # list operations (filter by tag/substring)
 clappy show getMetrics                     # params, body schema, responses, security
 clappy call getMetrics                     # send it; pretty-print the response
-clappy call getPetById --param petId=10 --server https://petstore3.swagger.io/api/v3
+clappy call getMetrics --save metrics.json # also write the body to a file
 clappy export addPet --body '{"name":"Rex"}' --as curl   # curl/httpx snippet, no send
 clappy auth set api_key                    # store a credential in the OS keychain
+clappy history                             # recent calls for the active spec
+clappy history 1                           # show one call's response in detail
 ```
 
 `call` auto-attaches stored credentials that satisfy the operation's security (use
 `--no-auth` to skip, `--profile` to switch credential sets). Secrets live in your system
-keychain, never in the config file.
+keychain, never in the config file; history redacts auth headers/params before writing.
