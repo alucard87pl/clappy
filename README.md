@@ -12,14 +12,16 @@ Early development. Built in milestones:
 1. **Spec core** ✅ — project scaffold + version-agnostic `ApiModel`, spec loader with
    validation and lazy `$ref` resolution, OpenAPI 3.x normalizer.
 2. **Requests + auth + CLI** ✅ — httpx client, request builder/exporter, apiKey/Bearer/Basic
-   auth, and the `load`/`ls`/`show`/`call`/`export`/`auth` CLI. _(TUI "Send" still to come.)_
-3. **TUI** 🚧 — Textual app: endpoint tree, operation form, response viewer (browse **and
-   send** work today; a dedicated auth modal / history browser are still to come).
-4. **Polish** — command palette, history browser, export, and the Swagger 2.0 seam.
+   auth, and the `load`/`ls`/`show`/`call`/`export`/`auth` CLI.
+3. **TUI** ✅ — Textual app: endpoint tree, operation form + body editor, response viewer,
+   server selector, keychain-backed auth modal, and a command palette.
+4. **Polish** — history browser, response save/export, and the Swagger 2.0 seam.
 
 Run `clappy` to load a spec, browse operations, then open the **Request** tab to fill in
-parameters / body / auth and **send** (`Ctrl+S`) — the response shows in the **Response**
-tab. The same flow is available from the CLI (`clappy call`).
+parameters / body and **send** (`Ctrl+S`) — the response shows in the **Response** tab.
+Press `a` (or use the `Ctrl+P` command palette) to store credentials in your OS keychain;
+they're reused automatically on send. The same flow is available from the CLI
+(`clappy call`).
 
 ## Architecture
 
@@ -33,8 +35,9 @@ downstream branches on spec version.
 ```sh
 uv sync                       # install deps (incl. dev group)
 uv run clappy version         # smoke-test the entry point
-uv run pytest                 # unit tests (offline)
+uv run pytest                 # unit tests (offline, incl. TUI snapshots)
 uv run pytest -m live         # opt-in live tests against public APIs
+uv run pytest --snapshot-update  # regenerate TUI snapshot baselines after UI changes
 uv run ruff check .           # lint
 ```
 
